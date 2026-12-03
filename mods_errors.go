@@ -43,6 +43,7 @@ func (m *Mods) handleAPIError(err *openai.Error, mod Model, content string) tea.
 				return pe
 			}
 
+			m.tightenTrimBudget(err.Message, mod)
 			return m.retry(cutPrompt(err.Message, content), pe)
 		}
 		// bad request (do not retry)

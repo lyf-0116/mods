@@ -62,6 +62,8 @@ type Mods struct {
 	glamOutput    string
 	glamHeight    int
 	messages      []proto.Message
+	requestView   []proto.Message
+	trimBudget    int64
 	cancelRequest []context.CancelFunc
 	anim          tea.Model
 	width         int
@@ -404,7 +406,7 @@ func (m *Mods) startCompletionCmd(content string) tea.Cmd {
 		}
 
 		request := proto.Request{
-			Messages:    m.messages,
+			Messages:    m.requestMessages(mod),
 			API:         mod.API,
 			Model:       mod.Name,
 			User:        cfg.User,
@@ -518,7 +520,7 @@ func (m *Mods) receiveCompletionStreamCmd(msg completionOutput) tea.Cmd {
 			toolMsg.content += call.String()
 		}
 		if len(results) == 0 {
-			m.messages = msg.stream.Messages()
+			m.messages = m.mergeStreamMessages(msg.stream.Messages())
 			return completionOutput{
 				errh: msg.errh,
 			}
@@ -670,22 +672,32 @@ func removeWhitespace(s string) string {
 
 var tokenErrRe = regexp.MustCompile(`This model's maximum context length is (\d+) tokens. However, your messages resulted in (\d+) tokens`)
 
-func cutPrompt(msg, prompt string) string {
+// contextLengthReduction estimates how many characters should be removed to
+// satisfy a context_length_exceeded error. It returns zero when the message
+// cannot be parsed or the reported usage is within the limit.
+func contextLengthReduction(msg string) int {
 	found := tokenErrRe.FindStringSubmatch(msg)
 	if len(found) != 3 { //nolint:mnd
-		return prompt
+		return 0
 	}
 
 	maxt, _ := strconv.Atoi(found[1])
 	current, _ := strconv.Atoi(found[2])
 
 	if maxt > current {
-		return prompt
+		return 0
 	}
 
 	// 1 token =~ 4 chars
 	// cut 10 extra chars 'just in case'
-	reduceBy := 10 + (current-maxt)*4 //nolint:mnd
+	return 10 + (current-maxt)*4 //nolint:mnd
+}
+
+func cutPrompt(msg, prompt string) string {
+	reduceBy := contextLengthReduction(msg)
+	if reduceBy == 0 {
+		return prompt
+	}
 	if len(prompt) > reduceBy {
 		return prompt[:len(prompt)-reduceBy]
 	}
